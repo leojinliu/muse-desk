@@ -64,6 +64,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
   const [customName, setCustomName] = useState(false);
   const [customAvatar, setCustomAvatar] = useState(false);
+  const [customAccent, setCustomAccent] = useState(false);
   const [note, setNote] = useState('');
   const [proxyUrl, setProxyUrl] = useState('');
   const [pinned, setPinned] = useState(false);
@@ -82,6 +83,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setAvatarUrl(editingAccount.avatarUrl);
       setCustomName(Boolean(editingAccount.customName));
       setCustomAvatar(Boolean(editingAccount.customAvatar));
+      setCustomAccent(Boolean(editingAccount.customAccent));
       setNote(editingAccount.note);
       setProxyUrl(editingAccount.proxyUrl);
       setPinned(editingAccount.pinned);
@@ -93,6 +95,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setAvatarUrl(undefined);
       setCustomName(false);
       setCustomAvatar(false);
+      setCustomAccent(false);
       setNote('');
       setProxyUrl('');
       setPinned(false);
@@ -117,6 +120,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const handleResetAutoSync = async () => {
     setCustomName(false);
     setCustomAvatar(false);
+    setCustomAccent(false);
     setAvatarUrl(undefined);
     if (editingAccount) {
       const synced = await window.museDesk.syncAccountProfile(editingAccount.id);
@@ -141,6 +145,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             ? customName || finalName !== editingAccount.name
             : !isAutoPlaceholder,
           customAvatar,
+          customAccent,
           color,
           note: note.trim(),
           proxyUrl: proxyUrl.trim(),
@@ -219,7 +224,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <label className="text-[12px] font-medium text-[var(--wf-secondary)]">
                   Muse 名称（留默认则登录后自动同步）
                 </label>
-                {editingAccount && (customName || customAvatar) && (
+                {editingAccount && (customName || customAvatar || customAccent) && (
                   <button
                     type="button"
                     onClick={() => void handleResetAutoSync()}
