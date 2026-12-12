@@ -1,51 +1,51 @@
 @import "tailwindcss";
 
 :root {
-  --wf-canvas: #f5efe1;
-  --wf-page: #fbf6ec;
-  --wf-well: #ede5d3;
-  --wf-well-hover: #e5dcc6;
-  --wf-hairline: #e5ddc5;
-  --wf-border-strong: #d3c8ad;
-  --wf-ink: #23251d;
-  --wf-secondary: #5e5a52;
-  --wf-tertiary: #9a9488;
-  --wf-accent: #2f5d46;
-  --wf-accent-hover: #254b38;
-  --wf-accent-soft: #d7e3d2;
-  --wf-bar-muted: #afc0a9;
-  --wf-chip: #eee7d6;
+  --wf-canvas: #f2f4f7;
+  --wf-page: #ffffff;
+  --wf-well: #eef1f5;
+  --wf-well-hover: #e4e9f0;
+  --wf-hairline: #e1e6ed;
+  --wf-border-strong: #c9d2de;
+  --wf-ink: #14181f;
+  --wf-secondary: #55606e;
+  --wf-tertiary: #8a94a3;
+  --wf-accent: #1b8bd4;
+  --wf-accent-hover: #1577b8;
+  --wf-accent-soft: #dceffa;
+  --wf-bar-muted: #a9cce4;
+  --wf-chip: #edf2f7;
   --wf-flag: #e5484d;
-  --wf-shadow-page: 0 8px 28px rgba(35, 37, 29, 0.08), 0 1px 3px rgba(35, 37, 29, 0.04);
-  --wf-shadow-card: 0 4px 16px rgba(35, 37, 29, 0.06), 0 1px 2px rgba(35, 37, 29, 0.03);
+  --wf-shadow-page: 0 8px 28px rgba(20, 24, 31, 0.08), 0 1px 3px rgba(20, 24, 31, 0.04);
+  --wf-shadow-card: 0 4px 16px rgba(20, 24, 31, 0.06), 0 1px 2px rgba(20, 24, 31, 0.03);
 }
 
 [data-theme='dark'] {
-  --wf-canvas: #150e07;
-  --wf-page: #2b2316;
-  --wf-well: #362c1d;
-  --wf-well-hover: #423624;
-  --wf-hairline: #3c3322;
-  --wf-border-strong: #534630;
-  --wf-ink: #f2ede8;
-  --wf-secondary: #c5bcb0;
-  --wf-tertiary: #8a7f70;
-  --wf-accent: #8fbf9f;
-  --wf-accent-hover: #7bb08d;
-  --wf-accent-soft: #2c3d31;
-  --wf-bar-muted: #4f5e4e;
-  --wf-chip: #3a3021;
+  --wf-canvas: #0a0c10;
+  --wf-page: #14171d;
+  --wf-well: #1c2027;
+  --wf-well-hover: #242933;
+  --wf-hairline: #262b34;
+  --wf-border-strong: #343b47;
+  --wf-ink: #f4f6f9;
+  --wf-secondary: #b8c0cc;
+  --wf-tertiary: #7e8794;
+  --wf-accent: #3fa9e0;
+  --wf-accent-hover: #5bb8e8;
+  --wf-accent-soft: #17384a;
+  --wf-bar-muted: #3d5a6e;
+  --wf-chip: #1e242e;
   --wf-flag: #f06a6e;
-  --wf-shadow-page: 0 12px 34px rgba(0, 0, 0, 0.42);
-  --wf-shadow-card: 0 4px 14px rgba(0, 0, 0, 0.28);
+  --wf-shadow-page: 0 12px 34px rgba(0, 0, 0, 0.5);
+  --wf-shadow-card: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
 [data-mica='true'] {
-  --wf-canvas: rgba(245, 239, 225, 0.78);
+  --wf-canvas: rgba(242, 244, 247, 0.82);
 }
 
 [data-theme='dark'][data-mica='true'] {
-  --wf-canvas: rgba(21, 14, 7, 0.78);
+  --wf-canvas: rgba(10, 12, 16, 0.82);
 }
 
 html,
@@ -65,7 +65,9 @@ body,
 }
 
 .font-editorial {
-  font-family: 'Georgia', 'Songti SC', 'STSong', 'Noto Serif SC', 'Times New Roman', serif;
+  font-family: 'Segoe UI Variable Display', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', system-ui, sans-serif;
+  letter-spacing: -0.01em;
 }
 
 .app-drag {
@@ -97,12 +99,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(154, 148, 136, 0.28);
+  background: rgba(126, 135, 148, 0.3);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(154, 148, 136, 0.48);
+  background: rgba(126, 135, 148, 0.5);
 }
 
 @keyframes shimmerSlide {
