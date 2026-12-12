@@ -76,12 +76,33 @@ const api: MuseDeskAPI = {
     ipcRenderer.invoke('extensions:audit', accountId),
   importExtensionsFromReply: (accountId: string) =>
     ipcRenderer.invoke('extensions:import-reply', accountId),
+  scanSkillsFromFolder: () => ipcRenderer.invoke('extensions:scan-folder'),
+  scanConnectorsFromFolder: () =>
+    ipcRenderer.invoke('extensions:scan-connector-folder'),
+  syncSkillsToAllAccounts: () =>
+    ipcRenderer.invoke('extensions:sync-all-accounts'),
+  confirmExtensionInstalled: (
+    extensionId: string,
+    accountId: string,
+    confirmed = true
+  ) =>
+    ipcRenderer.invoke(
+      'extensions:confirm-installed',
+      extensionId,
+      accountId,
+      confirmed
+    ),
   syncExtensionToAccount: (extensionId: string, targetAccountId: string) =>
     ipcRenderer.invoke('extensions:sync', extensionId, targetAccountId),
   syncAllExtensionsToAccount: (
     targetAccountId: string,
-    kind?: 'all' | 'mcp' | 'skill'
+    kind?: 'all' | 'mcp' | 'skill' | 'connector'
   ) => ipcRenderer.invoke('extensions:sync-all', targetAccountId, kind),
+
+  pickSkillSourceDir: () => ipcRenderer.invoke('settings:pick-skill-dir'),
+  pickConnectorSourceDir: () =>
+    ipcRenderer.invoke('settings:pick-connector-dir'),
+  resetAccountsAutoAccent: () => ipcRenderer.invoke('account:reset-auto-accent'),
 
   testProxy: (proxyUrl: string) => ipcRenderer.invoke('proxy:test', proxyUrl),
 
