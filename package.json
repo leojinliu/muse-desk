@@ -1,6 +1,6 @@
 {
   "name": "muse-desk",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "MuseDesk — Clean multi-account desktop manager for Muse AI",
   "main": "dist-electron/main.js",
   "repository": "https://github.com/Uki1206/muse-desk.git",
