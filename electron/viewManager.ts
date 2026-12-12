@@ -16,17 +16,24 @@ import type {
   AccountTab,
   AppSettings,
   AppSnapshot,
+  ConnectorScanResult,
   DownloadItem,
   SharedExtension,
   SharedExtensionDraft,
+  SkillScanResult,
   StageBounds,
+  SyncToAllAccountsResult,
 } from '../src/types';
 import { extractAccentFromDataUrl } from './colorExtract';
 import {
   AUDIT_EXTENSIONS_PROMPT,
   buildBatchSyncPrompt,
+  buildSkillsAndConnectorsSyncPrompt,
   buildSyncPrompt,
+  computeExtensionHash,
   parseAuditReply,
+  scanConnectorDirectory,
+  scanSkillDirectory,
 } from './extensions';
 import { showWebContextMenu } from './menu';
 import { extractAndSyncProfile } from './profileSync';
@@ -124,7 +131,7 @@ export class ViewManager {
 
     for (const acct of this.store.getAccounts()) {
       this.runtime.set(acct.id, this.createDefaultRuntime(acct));
-      if (acct.avatarUrl && (!acct.accentHexLight || !acct.accentHexDark)) {
+      if (!acct.customAccent && acct.avatarUrl && (!acct.accentHexLight || !acct.accentHexDark)) {
         const extracted = extractAccentFromDataUrl(acct.avatarUrl);
         if (extracted) {
           this.store.updateAccount(acct.id, {
@@ -643,10 +650,12 @@ export class ViewManager {
     ) {
       patch.avatarUrl = profile.avatarUrl;
       if (force) patch.customAvatar = false;
-      const extracted = extractAccentFromDataUrl(profile.avatarUrl);
-      if (extracted) {
-        patch.accentHexLight = extracted.lightHex;
-        patch.accentHexDark = extracted.darkHex;
+      if (!account.customAccent) {
+        const extracted = extractAccentFromDataUrl(profile.avatarUrl);
+        if (extracted) {
+          patch.accentHexLight = extracted.lightHex;
+          patch.accentHexDark = extracted.darkHex;
+        }
       }
     }
 
@@ -737,16 +746,198 @@ export class ViewManager {
     return { ok: true, imported: count };
   }
 
+  public scanSkillsFromFolder(): SkillScanResult {
+    const dir = this.store.getSettings().skillSourceDir;
+    const res = scanSkillDirectory(dir);
+    if (!res.ok) {
+      return { ok: false, added: 0, updated: 0, unchanged: 0, error: res.error };
+    }
+    const counts = this.store.upsertSkillsFromFolder(res.skills);
+    this.emitSnapshot();
+    return { ok: true, ...counts };
+  }
+
+  public scanConnectorsFromFolder(): ConnectorScanResult {
+    const dir = this.store.getSettings().connectorSourceDir;
+    const res = scanConnectorDirectory(dir);
+    if (!res.ok) {
+      return {
+        ok: false,
+        added: 0,
+        updated: 0,
+        unchanged: 0,
+        skippedFiles: [],
+        error: res.error,
+      };
+    }
+    const counts = this.store.upsertConnectorsFromFolder(res.connectors);
+    this.emitSnapshot();
+    return { ok: true, ...counts, skippedFiles: res.skippedFiles };
+  }
+
+  public confirmExtensionInstalled(
+    extensionId: string,
+    accountId: string,
+    confirmed = true
+  ): void {
+    this.store.setExtensionSyncConfirmed(extensionId, accountId, confirmed);
+    this.emitSnapshot();
+  }
+
+  private async prepareTabForInjection(account: Account): Promise<TabInstance | null> {
+    const tab = await this.ensureAccountHasTab(account);
+    if (!tab || tab.view.webContents.isDestroyed()) return null;
+
+    const currentBounds = tab.view.getBounds();
+    if (currentBounds.width < 200 || currentBounds.height < 200) {
+      const fallbackBounds =
+        this.stageBounds.width >= 200 && this.stageBounds.height >= 200
+          ? this.stageBounds
+          : { x: 0, y: 0, width: 1000, height: 700 };
+      tab.view.setBounds(fallbackBounds);
+    }
+
+    if (tab.loading && !tab.view.webContents.isDestroyed()) {
+      await new Promise<void>((resolve) => {
+        const wc = tab.view.webContents;
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          wc.removeListener('did-stop-loading', onStop);
+          wc.removeListener('did-fail-load', onStop);
+          resolve();
+        };
+        const onStop = () => setTimeout(finish, 450);
+        const timer = setTimeout(finish, 8000);
+        wc.once('did-stop-loading', onStop);
+        wc.once('did-fail-load', onStop);
+      });
+    }
+
+    if (tab.view.webContents.isDestroyed()) return null;
+    return tab;
+  }
+
+  public async syncSkillsToAllAccounts(): Promise<SyncToAllAccountsResult> {
+    const accounts = this.store.getAccounts();
+    if (accounts.length === 0) {
+      return {
+        ok: false,
+        upToDate: false,
+        sentAccounts: 0,
+        failedAccounts: [],
+        error: '当前没有可同步的账号',
+      };
+    }
+
+    const syncables = this.store
+      .getExtensions()
+      .filter((e) => e.kind === 'skill' || e.kind === 'connector');
+    if (syncables.length === 0) {
+      return {
+        ok: false,
+        upToDate: false,
+        sentAccounts: 0,
+        failedAccounts: [],
+        error: '当前没有已收录的技能或连接器，请先从源文件夹扫描',
+      };
+    }
+
+    const plans = accounts.map((account) => {
+      const pendingItems = syncables.filter((item) => {
+        const currentHash = item.contentHash || computeExtensionHash(item);
+        const entry = item.syncState?.[account.id];
+        return !entry || entry.hash !== currentHash;
+      });
+      return {
+        account,
+        pendingItems,
+        pendingSkills: pendingItems.filter((item) => item.kind === 'skill'),
+        pendingConnectors: pendingItems.filter(
+          (item) => item.kind === 'connector'
+        ),
+      };
+    });
+
+    if (plans.every((p) => p.pendingItems.length === 0)) {
+      return {
+        ok: true,
+        upToDate: true,
+        sentAccounts: 0,
+        failedAccounts: [],
+      };
+    }
+
+    let sentAccounts = 0;
+    const failedAccounts: Array<{
+      accountId: string;
+      accountName: string;
+      error: string;
+    }> = [];
+
+    for (const {
+      account,
+      pendingItems,
+      pendingSkills,
+      pendingConnectors,
+    } of plans) {
+      if (pendingItems.length === 0) continue;
+      const tab = await this.prepareTabForInjection(account);
+      if (!tab) {
+        failedAccounts.push({
+          accountId: account.id,
+          accountName: account.name,
+          error: '窗口未就绪',
+        });
+        continue;
+      }
+      const prompt = buildSkillsAndConnectorsSyncPrompt(
+        pendingSkills,
+        pendingConnectors
+      );
+      const ok = await injectTheaterMessage(tab.view.webContents, prompt, true);
+      if (!ok) {
+        failedAccounts.push({
+          accountId: account.id,
+          accountName: account.name,
+          error: '未找到输入框（请确认已登录并处于对话页）',
+        });
+        continue;
+      }
+      this.store.recordExtensionSyncSent(
+        pendingItems.map((s) => s.id),
+        account.id
+      );
+      sentAccounts += 1;
+    }
+
+    this.emitSnapshot();
+    return {
+      ok: sentAccounts > 0 || failedAccounts.length === 0,
+      upToDate: false,
+      sentAccounts,
+      failedAccounts,
+      error:
+        sentAccounts === 0 && failedAccounts.length > 0
+          ? failedAccounts.map((f) => `${f.accountName}：${f.error}`).join('；')
+          : undefined,
+    };
+  }
+
   public async syncExtensionToAccount(
     extensionId: string,
     targetAccountId: string
   ): Promise<{ ok: boolean; error?: string }> {
     const ext = this.store.getExtension(extensionId);
     if (!ext) return { ok: false, error: '未找到该扩展记录' };
+    const account = this.store.getAccount(targetAccountId);
+    if (!account) return { ok: false, error: '未找到目标账号' };
     if (!this.getActiveTab(targetAccountId)) {
       await this.activateAccount(targetAccountId);
     }
-    const tab = this.getActiveTab(targetAccountId);
+    const tab = await this.prepareTabForInjection(account);
     if (!tab || tab.view.webContents.isDestroyed()) {
       return { ok: false, error: '目标账号窗口未就绪' };
     }
@@ -758,36 +949,35 @@ export class ViewManager {
     if (!ok) {
       return { ok: false, error: '未找到目标账号输入框，请先切到对话界面' };
     }
-    this.store.updateExtension(ext.id, {
-      installedAccountIds: Array.from(
-        new Set([...ext.installedAccountIds, targetAccountId])
-      ),
-    });
+    this.store.recordExtensionSyncSent([ext.id], targetAccountId);
     this.emitSnapshot();
     return { ok: true };
   }
 
   public async syncAllExtensionsToAccount(
     targetAccountId: string,
-    kind: 'all' | 'mcp' | 'skill' = 'all'
+    kind: 'all' | 'mcp' | 'skill' | 'connector' = 'all'
   ): Promise<{ ok: boolean; count: number; error?: string }> {
+    const account = this.store.getAccount(targetAccountId);
+    if (!account) return { ok: false, count: 0, error: '未找到目标账号' };
+
     const pending = this.store.getExtensions().filter((ext) => {
       if (kind !== 'all' && ext.kind !== kind) return false;
-      if (ext.installedAccountIds.includes(targetAccountId)) return false;
-      return true;
+      const currentHash = ext.contentHash || computeExtensionHash(ext);
+      const entry = ext.syncState?.[targetAccountId];
+      return !entry || entry.hash !== currentHash;
     });
     if (pending.length === 0) {
       return {
-        ok: false,
+        ok: true,
         count: 0,
-        error: '该账号已包含当前列表全部项目',
       };
     }
 
     if (!this.getActiveTab(targetAccountId)) {
       await this.activateAccount(targetAccountId);
     }
-    const tab = this.getActiveTab(targetAccountId);
+    const tab = await this.prepareTabForInjection(account);
     if (!tab || tab.view.webContents.isDestroyed()) {
       return { ok: false, count: 0, error: '目标账号窗口未就绪' };
     }
@@ -805,13 +995,10 @@ export class ViewManager {
       };
     }
 
-    for (const ext of pending) {
-      this.store.updateExtension(ext.id, {
-        installedAccountIds: Array.from(
-          new Set([...ext.installedAccountIds, targetAccountId])
-        ),
-      });
-    }
+    this.store.recordExtensionSyncSent(
+      pending.map((ext) => ext.id),
+      targetAccountId
+    );
     this.emitSnapshot();
     return { ok: true, count: pending.length };
   }
@@ -1286,20 +1473,56 @@ export class ViewManager {
     return account;
   }
 
+  public resetAccountsAutoAccent(): void {
+    for (const acct of this.store.getAccounts()) {
+      if (acct.avatarUrl) {
+        const extracted = extractAccentFromDataUrl(acct.avatarUrl);
+        this.store.updateAccount(acct.id, {
+          customAccent: false,
+          accentHexLight: extracted?.lightHex,
+          accentHexDark: extracted?.darkHex,
+        });
+      } else {
+        this.store.updateAccount(acct.id, {
+          customAccent: false,
+          accentHexLight: undefined,
+          accentHexDark: undefined,
+        });
+      }
+    }
+    this.emitSnapshot();
+  }
+
   public async updateAccount(id: string, patch: Partial<Account>): Promise<void> {
     const prev = this.store.getAccount(id);
     const nextPatch: Partial<Account> = patch.url
       ? { ...patch, url: normalizeUrl(patch.url) }
       : { ...patch };
-    if (patch.avatarUrl && patch.avatarUrl !== prev?.avatarUrl) {
-      const extracted = extractAccentFromDataUrl(patch.avatarUrl);
-      if (extracted) {
-        nextPatch.accentHexLight = extracted.lightHex;
-        nextPatch.accentHexDark = extracted.darkHex;
+    const nextCustomAccent =
+      'customAccent' in patch ? Boolean(patch.customAccent) : Boolean(prev?.customAccent);
+
+    if ('customAccent' in patch && patch.customAccent === false) {
+      const effectiveAvatar =
+        'avatarUrl' in patch ? patch.avatarUrl : prev?.avatarUrl;
+      if (effectiveAvatar) {
+        const extracted = extractAccentFromDataUrl(effectiveAvatar);
+        nextPatch.accentHexLight = extracted?.lightHex;
+        nextPatch.accentHexDark = extracted?.darkHex;
+      } else {
+        nextPatch.accentHexLight = undefined;
+        nextPatch.accentHexDark = undefined;
       }
-    } else if (patch.avatarUrl === undefined && 'avatarUrl' in patch) {
-      nextPatch.accentHexLight = undefined;
-      nextPatch.accentHexDark = undefined;
+    } else if (!nextCustomAccent) {
+      if (patch.avatarUrl && patch.avatarUrl !== prev?.avatarUrl) {
+        const extracted = extractAccentFromDataUrl(patch.avatarUrl);
+        if (extracted) {
+          nextPatch.accentHexLight = extracted.lightHex;
+          nextPatch.accentHexDark = extracted.darkHex;
+        }
+      } else if (patch.avatarUrl === undefined && 'avatarUrl' in patch) {
+        nextPatch.accentHexLight = undefined;
+        nextPatch.accentHexDark = undefined;
+      }
     }
     const updated = this.store.updateAccount(id, nextPatch);
     if (!updated || !prev) return;
