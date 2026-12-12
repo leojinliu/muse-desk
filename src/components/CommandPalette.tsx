@@ -174,7 +174,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'action-theme',
-        label: '切换浅色纸感 / 深色浓缩 / 跟随系统主题',
+        label: '切换浅色 / 深色 / 跟随系统主题',
         icon: <SunMoon className="w-3.5 h-3.5 text-[var(--wf-secondary)]" />,
         run: onCycleTheme,
       },
