@@ -6,11 +6,18 @@ import type {
   Account,
   AccountDraft,
   AppSettings,
+  ConnectorScript,
+  ExtensionSyncEntry,
   SharedExtension,
   SharedExtensionDraft,
   SplitState,
   WindowBounds,
 } from '../src/types';
+import {
+  computeExtensionHash,
+  type ScannedFolderConnector,
+  type ScannedFolderSkill,
+} from './extensions';
 
 export interface PersistedConfig {
   version: number;
@@ -37,6 +44,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoLockMinutes: 0,
   preloadAccounts: true,
   dynamicAccent: true,
+  skillSourceDir: '',
+  connectorSourceDir: '',
 };
 
 export const DEFAULT_SPLIT: SplitState = {
@@ -47,36 +56,102 @@ export const DEFAULT_SPLIT: SplitState = {
   ratio: 0.5,
 };
 
+const STARTER_ACCOUNT_PRESETS: Array<{
+  name: string;
+  hex: string;
+  color: Account['color'];
+  pinned: boolean;
+}> = [
+  { name: '小咪头', hex: '#c96f4a', color: 'coral', pinned: true },
+  { name: '小小咪头', hex: '#7d8c5c', color: 'sage', pinned: false },
+  { name: '咪头子', hex: '#5b7fa6', color: 'sky', pinned: false },
+  { name: '阿哒哒', hex: '#b56576', color: 'rose', pinned: false },
+];
+
 function createStarterAccounts(): Account[] {
   const now = Date.now();
-  return [
-    {
-      id: crypto.randomUUID(),
-      name: 'Muse 1',
-      url: 'https://muse.ai',
-      color: 'sage',
-      avatarText: '1',
-      note: '',
-      pinned: true,
-      proxyUrl: '',
-      zoomFactor: 1,
-      muted: false,
-      createdAt: now,
-    },
-    {
-      id: crypto.randomUUID(),
-      name: 'Muse 2',
-      url: 'https://muse.ai',
-      color: 'amber',
-      avatarText: '2',
-      note: '',
-      pinned: false,
-      proxyUrl: '',
-      zoomFactor: 1,
-      muted: false,
-      createdAt: now + 1,
-    },
-  ];
+  return STARTER_ACCOUNT_PRESETS.map((preset, idx) => ({
+    id: crypto.randomUUID(),
+    name: preset.name,
+    url: 'https://muse.ai',
+    color: preset.color,
+    avatarText: preset.name.slice(0, 1),
+    accentHexLight: preset.hex,
+    accentHexDark: preset.hex,
+    customAccent: true,
+    customName: true,
+    customAvatar: false,
+    note: '',
+    pinned: preset.pinned,
+    proxyUrl: '',
+    zoomFactor: 1,
+    muted: false,
+    createdAt: now + idx,
+  }));
+}
+
+function isValidExtensionKind(kind: unknown): kind is SharedExtension['kind'] {
+  return kind === 'skill' || kind === 'mcp' || kind === 'connector';
+}
+
+function normalizeExtension(raw: Partial<SharedExtension> & Pick<SharedExtension, 'id' | 'kind' | 'name'>): SharedExtension {
+  const installedAccountIds = Array.isArray(raw.installedAccountIds)
+    ? raw.installedAccountIds.filter((x): x is string => typeof x === 'string')
+    : [];
+  const rawSync = raw.syncState && typeof raw.syncState === 'object' ? raw.syncState : {};
+  const syncState: Record<string, ExtensionSyncEntry> = {};
+  for (const [acctId, entry] of Object.entries(rawSync)) {
+    if (entry && typeof entry === 'object' && typeof entry.hash === 'string') {
+      syncState[acctId] = {
+        hash: entry.hash,
+        sentAt: typeof entry.sentAt === 'number' ? entry.sentAt : 0,
+        confirmed: Boolean(entry.confirmed),
+      };
+    }
+  }
+  const description = typeof raw.description === 'string' ? raw.description : '';
+  const extraFiles =
+    Array.isArray(raw.extraFiles) && raw.extraFiles.length > 0
+      ? raw.extraFiles.filter((f): f is string => typeof f === 'string')
+      : undefined;
+  const validScripts = Array.isArray(raw.connectorScripts)
+    ? raw.connectorScripts.filter(
+        (s): s is ConnectorScript =>
+          Boolean(
+            s &&
+              typeof s === 'object' &&
+              typeof s.path === 'string' &&
+              typeof s.content === 'string'
+          )
+      )
+    : [];
+  const connectorScripts = validScripts.length > 0 ? validScripts : undefined;
+  const base: SharedExtension = {
+    id: raw.id,
+    kind: raw.kind,
+    name: raw.name,
+    description,
+    mcpUrl: raw.mcpUrl,
+    mcpTransport: raw.mcpTransport,
+    mcpAuth: raw.mcpAuth,
+    mcpCommand: raw.mcpCommand,
+    skillContent: raw.skillContent,
+    connectorContent:
+      typeof raw.connectorContent === 'string' ? raw.connectorContent : undefined,
+    connectorScripts,
+    source: raw.source === 'folder' || raw.source === 'audit' ? raw.source : undefined,
+    contentHash: typeof raw.contentHash === 'string' && raw.contentHash ? raw.contentHash : undefined,
+    extraFiles,
+    syncState,
+    installedAccountIds,
+    sourceAccountId: raw.sourceAccountId,
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+  };
+  if (!base.contentHash) {
+    base.contentHash = computeExtensionHash(base);
+  }
+  return base;
 }
 
 export class ConfigStore {
@@ -93,12 +168,32 @@ export class ConfigStore {
       if (fs.existsSync(this.filePath)) {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
         const parsed = JSON.parse(raw) as Partial<PersistedConfig>;
-        const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
+        const parsedAccounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
+        const seededStarter = parsedAccounts.length === 0;
+        const accounts = seededStarter ? createStarterAccounts() : parsedAccounts;
         const settings: AppSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
         const extensions: SharedExtension[] = Array.isArray(parsed.extensions)
           ? parsed.extensions
+              .filter(
+                (e): e is SharedExtension =>
+                  Boolean(
+                    e &&
+                      typeof e === 'object' &&
+                      e.id &&
+                      isValidExtensionKind(e.kind) &&
+                      e.name
+                  )
+              )
+              .map((e) => normalizeExtension(e))
           : [];
-        const split: SplitState = { ...DEFAULT_SPLIT, ...(parsed.split ?? {}) };
+        const split: SplitState = seededStarter
+          ? {
+              ...DEFAULT_SPLIT,
+              ...(parsed.split ?? {}),
+              primaryId: accounts[0]?.id ?? null,
+              secondaryId: accounts[1]?.id ?? null,
+            }
+          : { ...DEFAULT_SPLIT, ...(parsed.split ?? {}) };
         const windowBounds: WindowBounds = {
           width: 1320,
           height: 840,
@@ -108,7 +203,7 @@ export class ConfigStore {
           parsed.activeAccountId && accounts.some((a) => a.id === parsed.activeAccountId)
             ? parsed.activeAccountId
             : (accounts[0]?.id ?? null);
-        return {
+        const loaded: PersistedConfig = {
           version: 1,
           accounts,
           settings,
@@ -117,6 +212,10 @@ export class ConfigStore {
           split,
           windowBounds,
         };
+        if (seededStarter) {
+          this.persist(loaded);
+        }
+        return loaded;
       }
     } catch {
       // Fall through to clean starter state if file is unreadable or corrupt
@@ -200,10 +299,15 @@ export class ConfigStore {
         this.data.split.enabled = false;
       }
     }
-    this.data.extensions = (this.data.extensions ?? []).map((ext) => ({
-      ...ext,
-      installedAccountIds: ext.installedAccountIds.filter((aid) => aid !== id),
-    }));
+    this.data.extensions = (this.data.extensions ?? []).map((ext) => {
+      const nextSyncState = { ...(ext.syncState ?? {}) };
+      delete nextSyncState[id];
+      return {
+        ...ext,
+        installedAccountIds: ext.installedAccountIds.filter((aid) => aid !== id),
+        syncState: nextSyncState,
+      };
+    });
     this.persist();
     return true;
   }
@@ -286,12 +390,14 @@ export class ConfigStore {
 
   addExtension(draft: SharedExtensionDraft): SharedExtension {
     const now = Date.now();
-    const ext: SharedExtension = {
+    const ext = normalizeExtension({
       ...draft,
       id: crypto.randomUUID(),
+      contentHash: draft.contentHash || computeExtensionHash(draft),
+      syncState: draft.syncState ?? {},
       createdAt: now,
       updatedAt: now,
-    };
+    });
     this.data.extensions = [...(this.data.extensions ?? []), ext];
     this.persist();
     return ext;
@@ -302,15 +408,33 @@ export class ConfigStore {
     patch: Partial<SharedExtension>
   ): SharedExtension | undefined {
     let updated: SharedExtension | undefined;
+    const contentFieldChanged =
+      'skillContent' in patch ||
+      'connectorContent' in patch ||
+      'connectorScripts' in patch ||
+      'name' in patch ||
+      'description' in patch ||
+      'mcpUrl' in patch ||
+      'mcpTransport' in patch ||
+      'mcpAuth' in patch ||
+      'mcpCommand' in patch;
+
     this.data.extensions = (this.data.extensions ?? []).map((ext) => {
       if (ext.id !== id) return ext;
-      updated = {
+      const merged: SharedExtension = {
         ...ext,
         ...patch,
         id: ext.id,
+        syncState: patch.syncState ?? ext.syncState ?? {},
         createdAt: ext.createdAt,
         updatedAt: Date.now(),
       };
+      if (!patch.contentHash && contentFieldChanged) {
+        merged.contentHash = computeExtensionHash(merged);
+      } else if (!merged.contentHash) {
+        merged.contentHash = computeExtensionHash(merged);
+      }
+      updated = merged;
       return updated;
     });
     if (updated) this.persist();
@@ -345,26 +469,44 @@ export class ConfigStore {
         const mergedIds = Array.from(
           new Set([...existing.installedAccountIds, accountId])
         );
-        current[idx] = {
-          ...existing,
-          description: draft.description || existing.description,
-          mcpUrl: draft.mcpUrl || existing.mcpUrl,
-          mcpTransport: draft.mcpTransport || existing.mcpTransport,
-          mcpAuth: draft.mcpAuth || existing.mcpAuth,
-          mcpCommand: draft.mcpCommand || existing.mcpCommand,
-          skillContent: draft.skillContent || existing.skillContent,
-          installedAccountIds: mergedIds,
-          updatedAt: now,
-        };
+        if (existing.source === 'folder') {
+          current[idx] = {
+            ...existing,
+            description: existing.description || draft.description,
+            installedAccountIds: mergedIds,
+            updatedAt: now,
+          };
+        } else {
+          const nextItem: SharedExtension = {
+            ...existing,
+            description: draft.description || existing.description,
+            mcpUrl: draft.mcpUrl || existing.mcpUrl,
+            mcpTransport: draft.mcpTransport || existing.mcpTransport,
+            mcpAuth: draft.mcpAuth || existing.mcpAuth,
+            mcpCommand: draft.mcpCommand || existing.mcpCommand,
+            skillContent: draft.skillContent || existing.skillContent,
+            source: existing.source ?? 'audit',
+            installedAccountIds: mergedIds,
+            syncState: existing.syncState ?? {},
+            updatedAt: now,
+          };
+          nextItem.contentHash = computeExtensionHash(nextItem);
+          current[idx] = nextItem;
+        }
       } else {
-        current.push({
-          ...draft,
-          id: crypto.randomUUID(),
-          installedAccountIds: [accountId],
-          sourceAccountId: accountId,
-          createdAt: now,
-          updatedAt: now,
-        });
+        current.push(
+          normalizeExtension({
+            ...draft,
+            id: crypto.randomUUID(),
+            source: 'audit',
+            contentHash: draft.contentHash || computeExtensionHash(draft),
+            syncState: {},
+            installedAccountIds: [accountId],
+            sourceAccountId: accountId,
+            createdAt: now,
+            updatedAt: now,
+          })
+        );
       }
       count += 1;
     }
@@ -372,6 +514,243 @@ export class ConfigStore {
     this.data.extensions = current;
     this.persist();
     return count;
+  }
+
+  upsertSkillsFromFolder(scanned: ScannedFolderSkill[]): {
+    added: number;
+    updated: number;
+    unchanged: number;
+  } {
+    const current = [...(this.data.extensions ?? [])];
+    const now = Date.now();
+    let added = 0;
+    let updated = 0;
+    let unchanged = 0;
+    let touched = false;
+
+    for (const item of scanned) {
+      const idx = current.findIndex(
+        (e) =>
+          e.kind === 'skill' &&
+          e.name.trim().toLowerCase() === item.name.trim().toLowerCase()
+      );
+      if (idx >= 0) {
+        const existing = current[idx];
+        const prevHash = existing.contentHash || computeExtensionHash(existing);
+        const prevExtra = JSON.stringify(existing.extraFiles ?? []);
+        const nextExtra = JSON.stringify(item.extraFiles ?? []);
+
+        if (
+          prevHash === item.contentHash &&
+          prevExtra === nextExtra &&
+          existing.name === item.name
+        ) {
+          if (existing.source !== 'folder' || existing.contentHash !== item.contentHash) {
+            current[idx] = {
+              ...existing,
+              source: 'folder',
+              contentHash: item.contentHash,
+              extraFiles: item.extraFiles,
+              syncState: existing.syncState ?? {},
+            };
+            touched = true;
+          }
+          unchanged += 1;
+        } else {
+          current[idx] = {
+            ...existing,
+            name: item.name,
+            description: item.description || existing.description,
+            skillContent: item.skillContent,
+            source: 'folder',
+            contentHash: item.contentHash,
+            extraFiles: item.extraFiles,
+            syncState: existing.syncState ?? {},
+            updatedAt: now,
+          };
+          updated += 1;
+          touched = true;
+        }
+      } else {
+        current.push({
+          id: crypto.randomUUID(),
+          kind: 'skill',
+          name: item.name,
+          description: item.description,
+          skillContent: item.skillContent,
+          source: 'folder',
+          contentHash: item.contentHash,
+          extraFiles: item.extraFiles,
+          syncState: {},
+          installedAccountIds: [],
+          createdAt: now,
+          updatedAt: now,
+        });
+        added += 1;
+        touched = true;
+      }
+    }
+
+    if (touched) {
+      this.data.extensions = current;
+      this.persist();
+    }
+    return { added, updated, unchanged };
+  }
+
+  upsertConnectorsFromFolder(scanned: ScannedFolderConnector[]): {
+    added: number;
+    updated: number;
+    unchanged: number;
+  } {
+    const current = [...(this.data.extensions ?? [])];
+    const now = Date.now();
+    let added = 0;
+    let updated = 0;
+    let unchanged = 0;
+    let touched = false;
+
+    for (const item of scanned) {
+      const idx = current.findIndex(
+        (e) =>
+          e.kind === 'connector' &&
+          e.name.trim().toLowerCase() === item.name.trim().toLowerCase()
+      );
+      const nextScripts =
+        item.connectorScripts.length > 0 ? item.connectorScripts : undefined;
+
+      if (idx >= 0) {
+        const existing = current[idx];
+        const prevHash = existing.contentHash || computeExtensionHash(existing);
+        const prevExtra = JSON.stringify(existing.extraFiles ?? []);
+        const nextExtra = JSON.stringify(item.extraFiles ?? []);
+
+        if (
+          prevHash === item.contentHash &&
+          prevExtra === nextExtra &&
+          existing.name === item.name
+        ) {
+          if (
+            existing.source !== 'folder' ||
+            existing.contentHash !== item.contentHash ||
+            existing.connectorContent !== item.connectorContent
+          ) {
+            current[idx] = {
+              ...existing,
+              connectorContent: item.connectorContent,
+              connectorScripts: nextScripts,
+              source: 'folder',
+              contentHash: item.contentHash,
+              extraFiles: item.extraFiles,
+              syncState: existing.syncState ?? {},
+            };
+            touched = true;
+          }
+          unchanged += 1;
+        } else {
+          current[idx] = {
+            ...existing,
+            name: item.name,
+            description: item.description || existing.description,
+            connectorContent: item.connectorContent,
+            connectorScripts: nextScripts,
+            source: 'folder',
+            contentHash: item.contentHash,
+            extraFiles: item.extraFiles,
+            syncState: existing.syncState ?? {},
+            updatedAt: now,
+          };
+          updated += 1;
+          touched = true;
+        }
+      } else {
+        current.push({
+          id: crypto.randomUUID(),
+          kind: 'connector',
+          name: item.name,
+          description: item.description,
+          connectorContent: item.connectorContent,
+          connectorScripts: nextScripts,
+          source: 'folder',
+          contentHash: item.contentHash,
+          extraFiles: item.extraFiles,
+          syncState: {},
+          installedAccountIds: [],
+          createdAt: now,
+          updatedAt: now,
+        });
+        added += 1;
+        touched = true;
+      }
+    }
+
+    if (touched) {
+      this.data.extensions = current;
+      this.persist();
+    }
+    return { added, updated, unchanged };
+  }
+
+  recordExtensionSyncSent(
+    extensionIds: string[],
+    accountId: string,
+    sentAt = Date.now()
+  ): void {
+    if (extensionIds.length === 0) return;
+    const idSet = new Set(extensionIds);
+    let changed = false;
+    this.data.extensions = (this.data.extensions ?? []).map((ext) => {
+      if (!idSet.has(ext.id)) return ext;
+      changed = true;
+      const hash = ext.contentHash || computeExtensionHash(ext);
+      return {
+        ...ext,
+        installedAccountIds: Array.from(
+          new Set([...ext.installedAccountIds, accountId])
+        ),
+        syncState: {
+          ...(ext.syncState ?? {}),
+          [accountId]: {
+            hash,
+            sentAt,
+            confirmed: false,
+          },
+        },
+        updatedAt: sentAt,
+      };
+    });
+    if (changed) this.persist();
+  }
+
+  setExtensionSyncConfirmed(
+    extensionId: string,
+    accountId: string,
+    confirmed: boolean
+  ): void {
+    let changed = false;
+    const now = Date.now();
+    this.data.extensions = (this.data.extensions ?? []).map((ext) => {
+      if (ext.id !== extensionId) return ext;
+      changed = true;
+      const hash = ext.contentHash || computeExtensionHash(ext);
+      const prev = ext.syncState?.[accountId];
+      return {
+        ...ext,
+        installedAccountIds: confirmed
+          ? Array.from(new Set([...ext.installedAccountIds, accountId]))
+          : ext.installedAccountIds,
+        syncState: {
+          ...(ext.syncState ?? {}),
+          [accountId]: {
+            hash: prev?.hash ?? hash,
+            sentAt: prev?.sentAt ?? now,
+            confirmed,
+          },
+        },
+        updatedAt: now,
+      };
+    });
+    if (changed) this.persist();
   }
 
   importConfig(jsonText: string): { ok: boolean; count?: number; error?: string } {
@@ -398,6 +777,7 @@ export class ConfigStore {
           typeof item.accentHexLight === 'string' ? item.accentHexLight : undefined,
         accentHexDark:
           typeof item.accentHexDark === 'string' ? item.accentHexDark : undefined,
+        customAccent: Boolean(item.customAccent),
         scheduledTasks: Array.isArray(item.scheduledTasks)
           ? item.scheduledTasks
           : undefined,
@@ -415,7 +795,18 @@ export class ConfigStore {
         this.data.settings = { ...this.data.settings, ...parsed.settings };
       }
       if (Array.isArray(parsed.extensions)) {
-        this.data.extensions = parsed.extensions;
+        this.data.extensions = parsed.extensions
+          .filter(
+            (e): e is SharedExtension =>
+              Boolean(
+                e &&
+                  typeof e === 'object' &&
+                  e.id &&
+                  isValidExtensionKind(e.kind) &&
+                  e.name
+              )
+          )
+          .map((e) => normalizeExtension(e));
       }
       this.data.activeAccountId = imported[0]?.id ?? null;
       this.data.split = {
