@@ -45,7 +45,7 @@ export const SplitBar: React.FC<SplitBarProps> = ({
           className={`text-[10px] font-semibold px-1.5 py-0.2 rounded-full shrink-0 ${
             pane === 'primary'
               ? 'bg-[var(--wf-accent-soft)] text-[var(--wf-accent)]'
-              : 'bg-[#C8641E]/15 text-[#C8641E]'
+              : 'bg-[#3FA9E0]/15 text-[#3FA9E0]'
           }`}
         >
           {label}
