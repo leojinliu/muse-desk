@@ -30,15 +30,15 @@ export const DefaultMuseAvatar: React.FC<DefaultMuseAvatarProps> = ({
         {/* Soft Muse crown / companion ears */}
         <path
           d="M11 16C11 10.8 14.9 7 20 7C25.1 7 29 10.8 29 16V20.5C29 24.4 25.8 27.5 21.8 27.5H18.2C14.2 27.5 11 24.4 11 20.5V16Z"
-          fill="#FBF6EC"
+          fill="#FFFFFF"
           fillOpacity="0.95"
         />
-        <circle cx="11" cy="17.5" r="2.7" fill="#FBF6EC" fillOpacity="0.72" />
-        <circle cx="29" cy="17.5" r="2.7" fill="#FBF6EC" fillOpacity="0.72" />
+        <circle cx="11" cy="17.5" r="2.7" fill="#FFFFFF" fillOpacity="0.72" />
+        <circle cx="29" cy="17.5" r="2.7" fill="#FFFFFF" fillOpacity="0.72" />
         {/* Warm shoulders */}
         <path
           d="M10.5 34.5C11.4 30.1 15.1 28 20 28C24.9 28 28.6 30.1 29.5 34.5"
-          stroke="#FBF6EC"
+          stroke="#FFFFFF"
           strokeWidth="3.2"
           strokeLinecap="round"
         />
