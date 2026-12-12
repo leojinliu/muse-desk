@@ -1,3 +1,15 @@
+## Leo 个人 fork
+
+这是基于上游 [Uki1206/muse-desk](https://github.com/Uki1206/muse-desk) 的个人改造版（`leojinliu/muse-desk`），针对多账号日常使用做了三项定制改造：
+
+- **预置账号**：首次运行（无已有账号数据时）自动创建「小咪头、小小咪头、咪头子、阿哒哒」4 个账号槽及各自手动默认主题色，不被头像自动取色覆盖。
+- **技能源文件夹**：设置中可指定本地技能源文件夹，扫描各子目录下的 `SKILL.md` 计算 SHA-256 内容哈希，并对含附属脚本文件的技能明确提示。
+- **增量同步与确认状态**：支持一键对比各账号已同步哈希，仅增量打包注入新增或有更新的技能；诚实区分「未同步 / 已发送待确认 / 已确认 / 有更新」状态并提供手动确认已装操作。
+
+上游地址：<https://github.com/Uki1206/muse-desk>
+
+---
+
 <div align="center">
 
 <img src="docs/images/banner.png" alt="MuseDesk Warm Folio Banner" width="760" />
