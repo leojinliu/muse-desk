@@ -518,7 +518,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
           )}
 
           {skippedWarning && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-[#C8641E]/12 border border-[#C8641E]/25 text-[11px] text-[#A45316] flex items-start gap-1.5">
+            <div className="px-2.5 py-1.5 rounded-xl bg-[#3FA9E0]/12 border border-[#3FA9E0]/25 text-[11px] text-[#2E8FC9] flex items-start gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span className="break-all">{skippedWarning}</span>
             </div>
@@ -782,7 +782,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                     return (
                       <span
                         key={acct.id}
-                        className="h-7 px-2.5 rounded-full text-[11px] text-[#B86A1E] bg-[#C8641E]/12 inline-flex items-center gap-1"
+                        className="h-7 px-2.5 rounded-full text-[11px] text-[#2E8FC9] bg-[#3FA9E0]/12 inline-flex items-center gap-1"
                       >
                         {acct.name} 待确认 ({pendingConfirmCount})
                       </span>
@@ -856,7 +856,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                             </span>
                           )}
                           {needsApiKey && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#C8641E]/14 text-[#B86A1E]">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#3FA9E0]/14 text-[#2E8FC9]">
                               <KeyRound className="w-3 h-3" />
                               需 Leo 在该账号填密钥
                             </span>
@@ -895,7 +895,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                           </div>
                         )}
                         {ext.kind === 'skill' && hasExtraFiles && (
-                          <div className="mt-1 px-2.5 py-1.5 rounded-xl bg-[#C8641E]/12 border border-[#C8641E]/25 text-[11px] text-[#A45316] space-y-0.5">
+                          <div className="mt-1 px-2.5 py-1.5 rounded-xl bg-[#3FA9E0]/12 border border-[#3FA9E0]/25 text-[11px] text-[#2E8FC9] space-y-0.5">
                             <div className="font-medium inline-flex items-center gap-1">
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                               <span>含脚本文件，聊天同步只带 SKILL.md，脚本需另行传递</span>
@@ -937,7 +937,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                           status === 'confirmed'
                             ? 'bg-[var(--wf-accent-soft)]/80 border-[var(--wf-accent)]/30 text-[var(--wf-accent)]'
                             : status === 'pending'
-                              ? 'bg-[#C8641E]/12 border-[#C8641E]/30 text-[#A45316]'
+                              ? 'bg-[#3FA9E0]/12 border-[#3FA9E0]/30 text-[#2E8FC9]'
                               : status === 'outdated'
                                 ? 'bg-[var(--wf-flag)]/10 border-[var(--wf-flag)]/30 text-[var(--wf-flag)]'
                                 : 'bg-[var(--wf-page)] border-[var(--wf-hairline)] text-[var(--wf-secondary)]';
