@@ -117,7 +117,7 @@ function applyMicaToWindow(win: BrowserWindow, enable: boolean): boolean {
     const isDark =
       settings.theme === 'dark' ||
       (settings.theme === 'system' && nativeTheme.shouldUseDarkColors);
-    win.setBackgroundColor(isDark ? '#150E07' : '#F5EFE1');
+    win.setBackgroundColor(isDark ? '#0A0C10' : '#F2F4F7');
     return false;
   } catch {
     return false;
@@ -168,7 +168,7 @@ function createWindow(): void {
     frame: false,
     show: false,
     icon: appIcon,
-    backgroundColor: isDark ? '#150E07' : '#F5EFE1',
+    backgroundColor: isDark ? '#0A0C10' : '#F2F4F7',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
