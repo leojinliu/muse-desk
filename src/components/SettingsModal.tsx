@@ -366,8 +366,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="p-1 rounded-full bg-[var(--wf-well)] grid grid-cols-3 gap-1">
               {(
                 [
-                  { id: 'light', label: '浅色纸感' },
-                  { id: 'dark', label: '深色浓缩' },
+                  { id: 'light', label: '浅色' },
+                  { id: 'dark', label: '深色' },
                   { id: 'system', label: '跟随系统' },
                 ] as { id: ThemeMode; label: string }[]
               ).map((item) => (
@@ -438,7 +438,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Windows 11 云母半透明材质 (Mica)
                 </div>
                 <div className="text-[11px] text-[var(--wf-tertiary)]">
-                  让暖纸侧边栏与标题栏柔和透出桌面壁纸色调
+                  让侧边栏与标题栏柔和透出桌面壁纸色调
                 </div>
               </div>
               <input
