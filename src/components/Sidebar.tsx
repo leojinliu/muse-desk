@@ -171,7 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               rt?.status === 'active'
                 ? '#2F855A'
                 : rt?.status === 'loading'
-                  ? '#C8641E'
+                  ? '#3FA9E0'
                   : rt?.status === 'error'
                     ? '#E5484D'
                     : '#9A9488';
@@ -274,7 +274,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </span>
                       )}
                       {isSecondary && split.enabled && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold bg-[#C8641E]/15 text-[#C8641E] shrink-0">
+                        <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold bg-[#3FA9E0]/15 text-[#3FA9E0] shrink-0">
                           右屏
                         </span>
                       )}
@@ -285,7 +285,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </span>
                       )}
                       {acct.cooldownUntil && acct.cooldownUntil > now ? (
-                        <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[#C8641E] tabular-nums shrink-0">
+                        <span className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[#3FA9E0] tabular-nums shrink-0">
                           <Clock className="w-2.5 h-2.5" />
                           {formatRemaining(acct.cooldownUntil - now)}
                         </span>
@@ -400,8 +400,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex-1 p-0.5 rounded-full bg-[var(--wf-well)] border border-[var(--wf-hairline)] grid grid-cols-3 gap-0.5">
               {(
                 [
-                  { id: 'light', icon: Sun, title: '浅色纸感' },
-                  { id: 'dark', icon: Moon, title: '深色浓缩' },
+                  { id: 'light', icon: Sun, title: '浅色' },
+                  { id: 'dark', icon: Moon, title: '深色' },
                   { id: 'system', icon: SunMoon, title: '跟随系统' },
                 ] as const
               ).map((item) => {
