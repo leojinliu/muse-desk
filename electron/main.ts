@@ -2,6 +2,7 @@ import {
   BrowserWindow,
   Tray,
   app,
+  dialog,
   globalShortcut,
   ipcMain,
   nativeImage,
@@ -425,6 +426,24 @@ function registerIpcHandlers(): void {
   ipcMain.handle('extensions:import-reply', (_e, accountId: string) =>
     viewManager.importExtensionsFromReply(accountId)
   );
+  ipcMain.handle('extensions:scan-folder', () =>
+    viewManager.scanSkillsFromFolder()
+  );
+  ipcMain.handle('extensions:scan-connector-folder', () =>
+    viewManager.scanConnectorsFromFolder()
+  );
+  ipcMain.handle('extensions:sync-all-accounts', () =>
+    viewManager.syncSkillsToAllAccounts()
+  );
+  ipcMain.handle(
+    'extensions:confirm-installed',
+    (_e, extensionId: string, accountId: string, confirmed?: boolean) =>
+      viewManager.confirmExtensionInstalled(
+        extensionId,
+        accountId,
+        confirmed ?? true
+      )
+  );
   ipcMain.handle(
     'extensions:sync',
     (_e, extensionId: string, targetAccountId: string) =>
@@ -432,8 +451,36 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle(
     'extensions:sync-all',
-    (_e, targetAccountId: string, kind?: 'all' | 'mcp' | 'skill') =>
-      viewManager.syncAllExtensionsToAccount(targetAccountId, kind)
+    (
+      _e,
+      targetAccountId: string,
+      kind?: 'all' | 'mcp' | 'skill' | 'connector'
+    ) => viewManager.syncAllExtensionsToAccount(targetAccountId, kind)
+  );
+  ipcMain.handle('settings:pick-skill-dir', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    const currentDir = store.getSettings().skillSourceDir.trim();
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择技能源文件夹',
+      defaultPath: currentDir && fs.existsSync(currentDir) ? currentDir : undefined,
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0] ?? null;
+  });
+  ipcMain.handle('settings:pick-connector-dir', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    const currentDir = (store.getSettings().connectorSourceDir ?? '').trim();
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择连接器源文件夹',
+      defaultPath: currentDir && fs.existsSync(currentDir) ? currentDir : undefined,
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0] ?? null;
+  });
+  ipcMain.handle('account:reset-auto-accent', () =>
+    viewManager.resetAccountsAutoAccent()
   );
   ipcMain.handle('account:popout', (_e, accountId: string) =>
     viewManager.popOutAccount(accountId)
