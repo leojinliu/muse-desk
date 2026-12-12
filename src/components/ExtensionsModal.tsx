@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Blocks,
   Check,
   Download,
   FileText,
+  FolderOpen,
+  KeyRound,
   Pencil,
   Plug,
   Plus,
+  RefreshCw,
   Send,
   Sparkles,
   Trash2,
@@ -15,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   Account,
+  ExtensionSyncEntry,
   SharedExtension,
   SharedExtensionDraft,
 } from '../types';
@@ -28,7 +33,25 @@ interface ExtensionsModalProps {
   onSelectAccount: (accountId: string) => void;
 }
 
-type FilterKind = 'all' | 'mcp' | 'skill';
+type FilterKind = 'all' | 'mcp' | 'skill' | 'connector';
+type AccountSyncStatus = 'unsynced' | 'pending' | 'confirmed' | 'outdated';
+
+function getAccountSyncStatus(
+  ext: SharedExtension,
+  accountId: string
+): AccountSyncStatus {
+  const entry = ext.syncState?.[accountId];
+  if (!entry) return 'unsynced';
+  if (ext.contentHash && entry.hash !== ext.contentHash) return 'outdated';
+  return entry.confirmed ? 'confirmed' : 'pending';
+}
+
+const SYNC_STATUS_LABEL: Record<AccountSyncStatus, string> = {
+  unsynced: '未同步',
+  pending: '已发送待确认',
+  confirmed: '已确认',
+  outdated: '有更新',
+};
 
 export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
   open,
@@ -43,11 +66,12 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
   );
   const [filterKind, setFilterKind] = useState<FilterKind>('all');
   const [statusText, setStatusText] = useState('');
+  const [skippedWarning, setSkippedWarning] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [kind, setKind] = useState<'skill' | 'mcp'>('mcp');
+  const [kind, setKind] = useState<'skill' | 'mcp' | 'connector'>('mcp');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [mcpUrl, setMcpUrl] = useState('');
@@ -57,7 +81,8 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
   const [mcpAuth, setMcpAuth] = useState<'oauth' | 'api-key' | 'none'>('oauth');
   const [mcpCommand, setMcpCommand] = useState('');
   const [skillContent, setSkillContent] = useState('');
-  const [installedIds, setInstalledIds] = useState<string[]>([]);
+  const [connectorContent, setConnectorContent] = useState('');
+  const [confirmedIds, setConfirmedIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (open) {
@@ -67,6 +92,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
           : activeAccountId || accounts[0]?.id || ''
       );
       setStatusText('');
+      setSkippedWarning('');
     }
   }, [open, activeAccountId, accounts]);
 
@@ -82,7 +108,8 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
     setMcpAuth('oauth');
     setMcpCommand('');
     setSkillContent('');
-    setInstalledIds(auditAccountId ? [auditAccountId] : []);
+    setConnectorContent('');
+    setConfirmedIds([]);
   };
 
   const openCreateForm = () => {
@@ -102,8 +129,96 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
     setMcpAuth(ext.mcpAuth ?? 'oauth');
     setMcpCommand(ext.mcpCommand ?? '');
     setSkillContent(ext.skillContent ?? '');
-    setInstalledIds([...ext.installedAccountIds]);
+    setConnectorContent(ext.connectorContent ?? '');
+    setConfirmedIds(
+      accounts
+        .filter((a) => getAccountSyncStatus(ext, a.id) === 'confirmed')
+        .map((a) => a.id)
+    );
     setFormOpen(true);
+  };
+
+  const handleScanFolder = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await window.museDesk.scanSkillsFromFolder();
+      setSkippedWarning('');
+      if (res.ok) {
+        setStatusText(
+          `文件夹扫描完成：新增 ${res.added} 个 · 更新 ${res.updated} 个 · 未变化 ${res.unchanged} 个`
+        );
+      } else {
+        setStatusText(res.error || '从文件夹扫描失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanConnectorFolder = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await window.museDesk.scanConnectorsFromFolder();
+      if (res.ok) {
+        setStatusText(
+          `连接器文件夹扫描完成：新增 ${res.added} 个 · 更新 ${res.updated} 个 · 未变化 ${res.unchanged} 个`
+        );
+        if (res.skippedFiles.length > 0) {
+          setSkippedWarning(
+            `已跳过 ${res.skippedFiles.length} 个超限或二进制文件：${res.skippedFiles
+              .map((s) => `${s.file}（${s.reason}）`)
+              .join('、')}`
+          );
+        } else {
+          setSkippedWarning('');
+        }
+      } else {
+        setSkippedWarning('');
+        setStatusText(res.error || '从连接器文件夹扫描失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSyncSkillsToAllAccounts = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await window.museDesk.syncSkillsToAllAccounts();
+      if (res.upToDate) {
+        setStatusText('已是最新');
+      } else if (res.sentAccounts > 0 && res.failedAccounts.length === 0) {
+        const hasSkills = extensions.some((e) => e.kind === 'skill');
+        const hasConnectors = extensions.some((e) => e.kind === 'connector');
+        setStatusText(
+          hasSkills && hasConnectors
+            ? `已向 ${res.sentAccounts} 个账号增量发送待同步技能与连接器文档，待 Muse 回复确认后请点「确认已装」`
+            : hasConnectors
+              ? `已向 ${res.sentAccounts} 个账号增量发送待同步连接器文档，待 Muse 回复「已安装 <连接器名>，待填密钥」后请点「确认已装」`
+              : `已向 ${res.sentAccounts} 个账号增量发送待同步技能，待 Muse 回复「已安装 <技能名>」后请点「确认已装」`
+        );
+      } else if (res.sentAccounts > 0 && res.failedAccounts.length > 0) {
+        const failText = res.failedAccounts
+          .map((f) => `${f.accountName}（${f.error}）`)
+          .join('；');
+        setStatusText(
+          `已向 ${res.sentAccounts} 个账号发送；部分未成功：${failText}`
+        );
+      } else {
+        setStatusText(res.error || '同步到全部账号失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmInstalled = async (ext: SharedExtension, acct: Account) => {
+    if (busy) return;
+    await window.museDesk.confirmExtensionInstalled(ext.id, acct.id, true);
+    setStatusText(`已确认「${acct.name}」安装「${ext.name}」`);
   };
 
   const handleAuditSend = async () => {
@@ -149,6 +264,10 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
       return;
     }
 
+    const editingExt = editingId
+      ? extensions.find((item) => item.id === editingId)
+      : undefined;
+
     const draft: SharedExtensionDraft = {
       kind,
       name: trimmedName,
@@ -161,16 +280,48 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
       mcpAuth: kind === 'mcp' ? mcpAuth : undefined,
       mcpCommand:
         kind === 'mcp' && mcpCommand.trim() ? mcpCommand.trim() : undefined,
-      skillContent: kind === 'skill' ? skillContent.trim() : undefined,
-      installedAccountIds: installedIds,
-      sourceAccountId: auditAccountId || installedIds[0],
+      skillContent: kind === 'skill' ? skillContent : undefined,
+      connectorContent: kind === 'connector' ? connectorContent : undefined,
+      connectorScripts:
+        kind === 'connector' ? editingExt?.connectorScripts : undefined,
+      source: editingExt?.source,
+      extraFiles: editingExt?.extraFiles,
+      installedAccountIds: Array.from(
+        new Set([...(editingExt?.installedAccountIds ?? []), ...confirmedIds])
+      ),
+      sourceAccountId:
+        editingExt?.sourceAccountId || auditAccountId || confirmedIds[0],
     };
 
-    if (editingId) {
-      await window.museDesk.updateExtension(editingId, draft);
+    if (editingId && editingExt) {
+      const nextSyncState: Record<string, ExtensionSyncEntry> = {
+        ...(editingExt.syncState ?? {}),
+      };
+      for (const acct of accounts) {
+        const wasConfirmed = getAccountSyncStatus(editingExt, acct.id) === 'confirmed';
+        const nowConfirmed = confirmedIds.includes(acct.id);
+        if (wasConfirmed && !nowConfirmed && nextSyncState[acct.id]) {
+          nextSyncState[acct.id] = {
+            ...nextSyncState[acct.id],
+            confirmed: false,
+          };
+        }
+      }
+      await window.museDesk.updateExtension(editingId, {
+        ...draft,
+        syncState: nextSyncState,
+      });
+      for (const aid of confirmedIds) {
+        if (getAccountSyncStatus(editingExt, aid) !== 'confirmed') {
+          await window.museDesk.confirmExtensionInstalled(editingId, aid, true);
+        }
+      }
       setStatusText(`已更新「${trimmedName}」`);
     } else {
-      await window.museDesk.addExtension(draft);
+      const created = await window.museDesk.addExtension(draft);
+      for (const aid of confirmedIds) {
+        await window.museDesk.confirmExtensionInstalled(created.id, aid, true);
+      }
       setStatusText(`已收录「${trimmedName}」到共享库`);
     }
     setFormOpen(false);
@@ -185,8 +336,10 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
       if (res.ok) {
         setStatusText(
           ext.kind === 'mcp'
-            ? `已向「${acct.name}」发送 MCP 连接指令，切过去确认/授权即可使用`
-            : `已向「${acct.name}」发送 Skill 安装规则，等待它确认保存即可`
+            ? `已向「${acct.name}」发送 MCP 连接指令（状态：已发送待确认），完成连接后请点「确认已装」`
+            : ext.kind === 'connector'
+              ? `已向「${acct.name}」发送连接器「${ext.name}」文档与脚本（状态：已发送待确认），收到「已安装 ${ext.name}，待填密钥」回复后请点「确认已装」`
+              : `已向「${acct.name}」发送「${ext.name}」同步指令（状态：已发送待确认），收到「已安装 ${ext.name}」回复后请点「确认已装」`
         );
       } else {
         setStatusText(res.error || '同步发送失败');
@@ -204,9 +357,11 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
         acct.id,
         filterKind
       );
-      if (res.ok) {
+      if (res.ok && res.count === 0) {
+        setStatusText(`「${acct.name}」已是最新`);
+      } else if (res.ok) {
         setStatusText(
-          `已将 ${res.count} 项 Skill / MCP 一键发送给「${acct.name}」，切过去确认/授权即可`
+          `已向「${acct.name}」增量发送 ${res.count} 项（状态：已发送待确认），待确认后请点「确认已装」`
         );
       } else {
         setStatusText(res.error || '一键批量同步失败');
@@ -238,6 +393,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
   );
   const mcpCount = extensions.filter((e) => e.kind === 'mcp').length;
   const skillCount = extensions.filter((e) => e.kind === 'skill').length;
+  const connectorCount = extensions.filter((e) => e.kind === 'connector').length;
 
   return (
     <div
@@ -246,7 +402,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[680px] max-h-[86vh] flex flex-col rounded-[22px] bg-[var(--wf-page)] border border-[var(--wf-hairline)] shadow-[var(--wf-shadow-page)] overflow-hidden">
+      <div className="w-full max-w-[720px] max-h-[86vh] flex flex-col rounded-[22px] bg-[var(--wf-page)] border border-[var(--wf-hairline)] shadow-[var(--wf-shadow-page)] overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-[var(--wf-hairline)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -258,7 +414,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                 技能 &amp; MCP <em className="italic text-[var(--wf-accent)]">共享中心</em>
               </h2>
               <p className="text-[11.5px] text-[var(--wf-secondary)]">
-                集中查看与备份自定义 Skill / MCP Connector（已收录 {mcpCount} 个 MCP · {skillCount} 个 Skill），一键同步到其他 Muse 账号
+                本地源文件夹扫描 + 按哈希增量同步（已收录 {mcpCount} 个 MCP · {skillCount} 个 Skill · {connectorCount} 个连接器）
               </p>
             </div>
           </div>
@@ -271,40 +427,42 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
           </button>
         </div>
 
-        {/* Audit & Action Bar */}
+        {/* Canonical Folder Scan + Sync All + Audit Action Bar */}
         <div className="px-5 py-3 bg-[var(--wf-well)]/55 border-b border-[var(--wf-hairline)] space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <select
-                value={auditAccountId}
-                onChange={(e) => setAuditAccountId(e.target.value)}
-                className="h-7.5 px-2.5 rounded-full bg-[var(--wf-page)] border border-[var(--wf-hairline)] text-[12px] text-[var(--wf-ink)] outline-none"
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-
               <button
                 type="button"
-                disabled={busy || !auditAccountId}
-                onClick={() => void handleAuditSend()}
-                className="wf-press h-7.5 px-3 rounded-full text-[11.5px] font-medium bg-[var(--wf-accent)] text-[var(--wf-page)] hover:bg-[var(--wf-accent-hover)] inline-flex items-center gap-1 disabled:opacity-40"
+                disabled={busy}
+                onClick={() => void handleScanFolder()}
+                className="wf-press h-7.5 px-3 rounded-full text-[11.5px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1.5 disabled:opacity-40"
               >
-                <Send className="w-3 h-3" />
-                ① 让该 Muse 盘点已装列表
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--wf-accent)]" />
+                从文件夹扫描
               </button>
 
               <button
                 type="button"
-                disabled={busy || !auditAccountId}
-                onClick={() => void handleImportReply()}
-                className="wf-press h-7.5 px-3 rounded-full text-[11.5px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1 disabled:opacity-40"
+                disabled={busy}
+                onClick={() => void handleScanConnectorFolder()}
+                className="wf-press h-7.5 px-3 rounded-full text-[11.5px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1.5 disabled:opacity-40"
               >
-                <Download className="w-3 h-3 text-[var(--wf-accent)]" />
-                ② 读取回复并导入
+                <Plug className="w-3.5 h-3.5 text-[var(--wf-accent)]" />
+                从连接器文件夹扫描
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  skillCount + connectorCount === 0 ||
+                  accounts.length === 0
+                }
+                onClick={() => void handleSyncSkillsToAllAccounts()}
+                className="wf-press h-7.5 px-3.5 rounded-full text-[11.5px] font-medium bg-[var(--wf-accent)] text-[var(--wf-page)] hover:bg-[var(--wf-accent-hover)] inline-flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <Send className="w-3 h-3" />
+                同步到全部账号
               </button>
             </div>
 
@@ -318,9 +476,51 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
             </button>
           </div>
 
+          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+            <span className="text-[11px] text-[var(--wf-tertiary)]">账号盘点：</span>
+            <select
+              value={auditAccountId}
+              onChange={(e) => setAuditAccountId(e.target.value)}
+              className="h-7 px-2.5 rounded-full bg-[var(--wf-page)] border border-[var(--wf-hairline)] text-[11.5px] text-[var(--wf-ink)] outline-none"
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              disabled={busy || !auditAccountId}
+              onClick={() => void handleAuditSend()}
+              className="wf-press h-7 px-2.5 rounded-full text-[11px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1 disabled:opacity-40"
+            >
+              <Send className="w-2.5 h-2.5 text-[var(--wf-accent)]" />
+              ① 让该 Muse 盘点已装列表
+            </button>
+
+            <button
+              type="button"
+              disabled={busy || !auditAccountId}
+              onClick={() => void handleImportReply()}
+              className="wf-press h-7 px-2.5 rounded-full text-[11px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1 disabled:opacity-40"
+            >
+              <Download className="w-2.5 h-2.5 text-[var(--wf-accent)]" />
+              ② 读取回复并导入
+            </button>
+          </div>
+
           {statusText && (
             <div className="text-[11.5px] text-[var(--wf-accent)] font-medium">
               {statusText}
+            </div>
+          )}
+
+          {skippedWarning && (
+            <div className="px-2.5 py-1.5 rounded-xl bg-[#C8641E]/12 border border-[#C8641E]/25 text-[11px] text-[#A45316] flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="break-all">{skippedWarning}</span>
             </div>
           )}
         </div>
@@ -334,30 +534,39 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1 rounded-full bg-[var(--wf-page)] p-0.5 border border-[var(--wf-hairline)]">
-                  <button
-                    type="button"
-                    onClick={() => setKind('mcp')}
-                    className={`px-3 py-1 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 ${
-                      kind === 'mcp'
-                        ? 'bg-[var(--wf-accent)] text-[var(--wf-page)]'
-                        : 'text-[var(--wf-secondary)]'
-                    }`}
-                  >
-                    <Plug className="w-3 h-3" />
-                    MCP / Connector
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setKind('skill')}
-                    className={`px-3 py-1 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 ${
-                      kind === 'skill'
-                        ? 'bg-[var(--wf-accent)] text-[var(--wf-page)]'
-                        : 'text-[var(--wf-secondary)]'
-                    }`}
-                  >
-                    <FileText className="w-3 h-3" />
-                    Skill (SKILL.md)
-                  </button>
+                  {kind === 'connector' ? (
+                    <span className="px-3 py-1 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 bg-[var(--wf-accent)] text-[var(--wf-page)]">
+                      <Plug className="w-3 h-3" />
+                      连接器文档 (CONNECTOR.md)
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setKind('mcp')}
+                        className={`px-3 py-1 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 ${
+                          kind === 'mcp'
+                            ? 'bg-[var(--wf-accent)] text-[var(--wf-page)]'
+                            : 'text-[var(--wf-secondary)]'
+                        }`}
+                      >
+                        <Plug className="w-3 h-3" />
+                        MCP / Connector
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setKind('skill')}
+                        className={`px-3 py-1 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 ${
+                          kind === 'skill'
+                            ? 'bg-[var(--wf-accent)] text-[var(--wf-page)]'
+                            : 'text-[var(--wf-secondary)]'
+                        }`}
+                      >
+                        <FileText className="w-3 h-3" />
+                        Skill (SKILL.md)
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 <span className="text-[11px] text-[var(--wf-tertiary)]">
@@ -426,6 +635,19 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                     <option value="none">无需认证</option>
                   </select>
                 </div>
+              ) : kind === 'connector' ? (
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-[var(--wf-secondary)]">
+                    CONNECTOR.md 内容（建议从连接器源文件夹重新扫描更新，绝不要填入任何密钥）
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={connectorContent}
+                    onChange={(e) => setConnectorContent(e.target.value)}
+                    placeholder="CONNECTOR.md 文档内容…"
+                    className="w-full p-2.5 rounded-xl bg-[var(--wf-page)] border border-[var(--wf-hairline)] text-[12px] text-[var(--wf-ink)] outline-none select-text resize-y"
+                  />
+                </div>
               ) : (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -455,9 +677,9 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
 
               <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] text-[var(--wf-secondary)]">标记已装账号：</span>
+                  <span className="text-[11px] text-[var(--wf-secondary)]">标记已确认账号：</span>
                   {accounts.map((a) => {
-                    const checked = installedIds.includes(a.id);
+                    const checked = confirmedIds.includes(a.id);
                     return (
                       <label
                         key={a.id}
@@ -467,7 +689,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                           type="checkbox"
                           checked={checked}
                           onChange={(e) =>
-                            setInstalledIds((prev) =>
+                            setConfirmedIds((prev) =>
                               e.target.checked
                                 ? [...prev, a.id]
                                 : prev.filter((id) => id !== a.id)
@@ -503,7 +725,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
             </form>
           )}
 
-          {/* Filter pills */}
+          {/* Filter pills & Per-account category sync */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1 rounded-full bg-[var(--wf-well)] p-0.5">
               {(
@@ -511,6 +733,7 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                   { id: 'all', label: `全部 (${extensions.length})` },
                   { id: 'mcp', label: `MCP (${mcpCount})` },
                   { id: 'skill', label: `Skill (${skillCount})` },
+                  { id: 'connector', label: `连接器 (${connectorCount})` },
                 ] as const
               ).map((tab) => (
                 <button
@@ -530,29 +753,49 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
 
             {filtered.length > 0 && accounts.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-[var(--wf-secondary)]">一键全量导入：</span>
+                <span className="text-[11px] text-[var(--wf-secondary)]">按当前分类增量同步：</span>
                 {accounts.map((acct) => {
-                  const pendingCount = filtered.filter(
-                    (e) => !e.installedAccountIds.includes(acct.id)
+                  const needSendCount = filtered.filter((e) => {
+                    const st = getAccountSyncStatus(e, acct.id);
+                    return st === 'unsynced' || st === 'outdated';
+                  }).length;
+                  const pendingConfirmCount = filtered.filter(
+                    (e) => getAccountSyncStatus(e, acct.id) === 'pending'
                   ).length;
-                  return pendingCount > 0 ? (
-                    <button
-                      key={acct.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleSyncAllToAccount(acct)}
-                      className="wf-press h-7 px-3 rounded-full text-[11.5px] font-medium bg-[var(--wf-accent)] text-[var(--wf-page)] hover:bg-[var(--wf-accent-hover)] inline-flex items-center gap-1 disabled:opacity-40"
-                    >
-                      <Send className="w-3 h-3" />
-                      一键同步 ({pendingCount}项) → {acct.name}
-                    </button>
-                  ) : (
+
+                  if (needSendCount > 0) {
+                    return (
+                      <button
+                        key={acct.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSyncAllToAccount(acct)}
+                        className="wf-press h-7 px-2.5 rounded-full text-[11px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Send className="w-2.5 h-2.5 text-[var(--wf-accent)]" />
+                        同步 ({needSendCount}项) → {acct.name}
+                      </button>
+                    );
+                  }
+
+                  if (pendingConfirmCount > 0) {
+                    return (
+                      <span
+                        key={acct.id}
+                        className="h-7 px-2.5 rounded-full text-[11px] text-[#B86A1E] bg-[#C8641E]/12 inline-flex items-center gap-1"
+                      >
+                        {acct.name} 待确认 ({pendingConfirmCount})
+                      </span>
+                    );
+                  }
+
+                  return (
                     <span
                       key={acct.id}
                       className="h-7 px-2.5 rounded-full text-[11px] text-[var(--wf-tertiary)] bg-[var(--wf-well)] inline-flex items-center gap-1"
                     >
                       <Check className="w-3 h-3 text-[var(--wf-accent)]" />
-                      {acct.name} 已同步
+                      {acct.name} 已确认
                     </span>
                   );
                 })}
@@ -567,111 +810,201 @@ export const ExtensionsModal: React.FC<ExtensionsModalProps> = ({
                 暂无已收录的 Skill 或 MCP
               </p>
               <p className="text-[12px] text-[var(--wf-secondary)] max-w-md mx-auto leading-relaxed">
-                在上方选好主账号，点击「① 让该 Muse 盘点已装列表」，等 Muse 输出清单后点「② 读取回复并导入」，或点右上角「手动添加」导入本地 `SKILL.md` / 远程 MCP。
+                先在「偏好设置 → 技能源文件夹」指定本地目录，再点击上方「从文件夹扫描」即可导入全部技能；也可以让某账号盘点已装列表或手动添加。
               </p>
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filtered.map((ext) => (
-                <div
-                  key={ext.id}
-                  className="p-3.5 rounded-2xl bg-[var(--wf-well)]/65 border border-[var(--wf-hairline)] space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ${
-                            ext.kind === 'mcp'
-                              ? 'bg-[var(--wf-accent-soft)] text-[var(--wf-accent)]'
-                              : 'bg-[var(--wf-chip)] text-[var(--wf-ink)]'
-                          }`}
-                        >
-                          {ext.kind === 'mcp' ? 'MCP' : 'Skill'}
-                        </span>
-                        <span className="font-editorial text-[15px] text-[var(--wf-ink)] truncate">
-                          {ext.name}
-                        </span>
+              {filtered.map((ext) => {
+                const hasExtraFiles = Boolean(ext.extraFiles && ext.extraFiles.length > 0);
+                const needsApiKey =
+                  ext.kind === 'connector' ||
+                  (ext.kind === 'mcp' && ext.mcpAuth === 'api-key');
+
+                return (
+                  <div
+                    key={ext.id}
+                    className="p-3.5 rounded-2xl bg-[var(--wf-well)]/65 border border-[var(--wf-hairline)] space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ${
+                              ext.kind === 'mcp' || ext.kind === 'connector'
+                                ? 'bg-[var(--wf-accent-soft)] text-[var(--wf-accent)]'
+                                : 'bg-[var(--wf-chip)] text-[var(--wf-ink)]'
+                            }`}
+                          >
+                            {ext.kind === 'mcp'
+                              ? 'MCP'
+                              : ext.kind === 'connector'
+                                ? 'Connector'
+                                : 'Skill'}
+                          </span>
+                          <span className="font-editorial text-[15px] text-[var(--wf-ink)] truncate">
+                            {ext.name}
+                          </span>
+                          {ext.source === 'folder' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] text-[var(--wf-secondary)] bg-[var(--wf-page)] border border-[var(--wf-hairline)]">
+                              文件夹源{ext.contentHash ? ` · ${ext.contentHash.slice(0, 7)}` : ''}
+                            </span>
+                          )}
+                          {ext.source === 'audit' && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] text-[var(--wf-tertiary)] bg-[var(--wf-page)] border border-[var(--wf-hairline)]">
+                              盘点导入
+                            </span>
+                          )}
+                          {needsApiKey && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#C8641E]/14 text-[#B86A1E]">
+                              <KeyRound className="w-3 h-3" />
+                              需 Leo 在该账号填密钥
+                            </span>
+                          )}
+                        </div>
+                        {ext.description && (
+                          <p className="text-[12px] text-[var(--wf-secondary)] leading-snug">
+                            {ext.description}
+                          </p>
+                        )}
+                        {ext.kind === 'mcp' && ext.mcpUrl && (
+                          <p className="text-[11px] font-mono text-[var(--wf-tertiary)] truncate">
+                            {ext.mcpUrl}
+                          </p>
+                        )}
+                        {ext.kind === 'mcp' && !ext.mcpUrl && (
+                          <p className="text-[11px] font-mono text-[var(--wf-tertiary)] truncate">
+                            {ext.mcpCommand
+                              ? `stdio · ${ext.mcpCommand}`
+                              : '本地 / VM 内安装 MCP（按名称与说明同步安装）'}
+                          </p>
+                        )}
+                        {ext.kind === 'skill' && ext.skillContent && (
+                          <p className="text-[11px] text-[var(--wf-tertiary)] line-clamp-2">
+                            {ext.skillContent}
+                          </p>
+                        )}
+                        {ext.kind === 'connector' && ext.connectorContent && (
+                          <p className="text-[11px] text-[var(--wf-tertiary)] line-clamp-2">
+                            {ext.connectorContent}
+                          </p>
+                        )}
+                        {ext.kind === 'connector' && hasExtraFiles && (
+                          <div className="mt-1 px-2.5 py-1.5 rounded-xl bg-[var(--wf-page)]/80 border border-[var(--wf-hairline)] text-[11px] text-[var(--wf-secondary)] break-all">
+                            随附脚本（同步至 bin/ 并加可执行权限）：{ext.extraFiles?.join('、')}
+                          </div>
+                        )}
+                        {ext.kind === 'skill' && hasExtraFiles && (
+                          <div className="mt-1 px-2.5 py-1.5 rounded-xl bg-[#C8641E]/12 border border-[#C8641E]/25 text-[11px] text-[#A45316] space-y-0.5">
+                            <div className="font-medium inline-flex items-center gap-1">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              <span>含脚本文件，聊天同步只带 SKILL.md，脚本需另行传递</span>
+                            </div>
+                            <div className="text-[10.5px] opacity-90 break-all">
+                              附属文件：{ext.extraFiles?.join('、')}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      {ext.description && (
-                        <p className="text-[12px] text-[var(--wf-secondary)] leading-snug">
-                          {ext.description}
-                        </p>
-                      )}
-                      {ext.kind === 'mcp' && ext.mcpUrl && (
-                        <p className="text-[11px] font-mono text-[var(--wf-tertiary)] truncate">
-                          {ext.mcpUrl}
-                        </p>
-                      )}
-                      {ext.kind === 'mcp' && !ext.mcpUrl && (
-                        <p className="text-[11px] font-mono text-[var(--wf-tertiary)] truncate">
-                          {ext.mcpCommand
-                            ? `stdio · ${ext.mcpCommand}`
-                            : '本地 / VM 内安装 MCP（按名称与说明同步安装）'}
-                        </p>
-                      )}
-                      {ext.kind === 'skill' && ext.skillContent && (
-                        <p className="text-[11px] text-[var(--wf-tertiary)] line-clamp-2">
-                          {ext.skillContent}
-                        </p>
-                      )}
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditForm(ext)}
+                          title="编辑"
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--wf-secondary)] hover:text-[var(--wf-ink)] hover:bg-[var(--wf-page)]"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void window.museDesk.deleteExtension(ext.id)}
+                          title="删除记录"
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--wf-secondary)] hover:text-[var(--wf-flag)] hover:bg-[var(--wf-page)]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openEditForm(ext)}
-                        title="编辑"
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--wf-secondary)] hover:text-[var(--wf-ink)] hover:bg-[var(--wf-page)]"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void window.museDesk.deleteExtension(ext.id)}
-                        title="删除记录"
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--wf-secondary)] hover:text-[var(--wf-flag)] hover:bg-[var(--wf-page)]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    {/* Per-account honest sync states */}
+                    <div className="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-[var(--wf-hairline)]/70">
+                      {accounts.map((acct) => {
+                        const status = getAccountSyncStatus(ext, acct.id);
+                        const label = SYNC_STATUS_LABEL[status];
+
+                        const pillTone =
+                          status === 'confirmed'
+                            ? 'bg-[var(--wf-accent-soft)]/80 border-[var(--wf-accent)]/30 text-[var(--wf-accent)]'
+                            : status === 'pending'
+                              ? 'bg-[#C8641E]/12 border-[#C8641E]/30 text-[#A45316]'
+                              : status === 'outdated'
+                                ? 'bg-[var(--wf-flag)]/10 border-[var(--wf-flag)]/30 text-[var(--wf-flag)]'
+                                : 'bg-[var(--wf-page)] border-[var(--wf-hairline)] text-[var(--wf-secondary)]';
+
+                        return (
+                          <div
+                            key={acct.id}
+                            className={`min-h-6.5 px-2.5 py-0.5 rounded-full border text-[11px] inline-flex items-center gap-1.5 ${pillTone}`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onSelectAccount(acct.id);
+                              }}
+                              title={`点击切换到「${acct.name}」`}
+                              className="font-medium hover:underline inline-flex items-center gap-1"
+                            >
+                              {status === 'confirmed' && <Check className="w-3 h-3 shrink-0" />}
+                              <span>{acct.name}</span>
+                              <span className="opacity-80">· {label}</span>
+                            </button>
+
+                            {(status === 'unsynced' || status === 'outdated') && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleSyncToAccount(ext, acct)}
+                                title={`向「${acct.name}」发送同步消息`}
+                                className="wf-press px-1.5 py-0.2 rounded-full bg-[var(--wf-accent)] text-[var(--wf-page)] text-[10.5px] font-medium hover:bg-[var(--wf-accent-hover)] inline-flex items-center gap-0.5 disabled:opacity-40"
+                              >
+                                <Send className="w-2.5 h-2.5" />
+                                {status === 'outdated' ? '更新' : '同步'}
+                              </button>
+                            )}
+
+                            {status === 'pending' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleSyncToAccount(ext, acct)}
+                                title={`重新向「${acct.name}」发送同步消息`}
+                                className="wf-press px-1 py-0.2 rounded-full hover:bg-black/5 text-[10.5px] inline-flex items-center gap-0.5 disabled:opacity-40"
+                              >
+                                <RefreshCw className="w-2.5 h-2.5" />
+                                重发
+                              </button>
+                            )}
+
+                            {status !== 'confirmed' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleConfirmInstalled(ext, acct)}
+                                title={`手动确认「${acct.name}」已完成安装`}
+                                className="wf-press px-1.5 py-0.2 rounded-full bg-[var(--wf-page)] border border-current/25 text-[10.5px] font-medium hover:opacity-85 disabled:opacity-40"
+                              >
+                                确认已装
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-
-                  {/* Per-account sync pills */}
-                  <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-[var(--wf-hairline)]/70">
-                    {accounts.map((acct) => {
-                      const hasInstalled = ext.installedAccountIds.includes(acct.id);
-                      return hasInstalled ? (
-                        <button
-                          key={acct.id}
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onSelectAccount(acct.id);
-                          }}
-                          title={`「${acct.name}」已配置，点击切到该账号`}
-                          className="h-6.5 px-2.5 rounded-full text-[11px] font-medium bg-[var(--wf-accent-soft)] text-[var(--wf-accent)] inline-flex items-center gap-1"
-                        >
-                          <Check className="w-3 h-3" />
-                          {acct.name}
-                        </button>
-                      ) : (
-                        <button
-                          key={acct.id}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSyncToAccount(ext, acct)}
-                          title={`一键同步到「${acct.name}」`}
-                          className="wf-press h-6.5 px-2.5 rounded-full text-[11px] font-medium bg-[var(--wf-page)] border border-[var(--wf-hairline)] hover:border-[var(--wf-accent)] text-[var(--wf-ink)] inline-flex items-center gap-1 disabled:opacity-40"
-                        >
-                          <Send className="w-2.5 h-2.5 text-[var(--wf-accent)]" />
-                          同步到 {acct.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
