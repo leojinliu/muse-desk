@@ -16,9 +16,54 @@ export interface ScheduledTask {
   frequency?: string;
 }
 
+export interface ExtensionSyncEntry {
+  hash: string;
+  sentAt: number;
+  confirmed: boolean;
+}
+
+export interface SkillScanResult {
+  ok: boolean;
+  added: number;
+  updated: number;
+  unchanged: number;
+  error?: string;
+}
+
+export interface ConnectorScript {
+  path: string;
+  content: string;
+}
+
+export interface SkippedConnectorFile {
+  file: string;
+  reason: string;
+}
+
+export interface ConnectorScanResult {
+  ok: boolean;
+  added: number;
+  updated: number;
+  unchanged: number;
+  skippedFiles: SkippedConnectorFile[];
+  error?: string;
+}
+
+export interface SyncToAllAccountsResult {
+  ok: boolean;
+  upToDate: boolean;
+  sentAccounts: number;
+  failedAccounts: Array<{
+    accountId: string;
+    accountName: string;
+    error: string;
+  }>;
+  error?: string;
+}
+
 export interface SharedExtension {
   id: string;
-  kind: 'skill' | 'mcp';
+  kind: 'skill' | 'mcp' | 'connector';
   name: string;
   description: string;
   mcpUrl?: string;
@@ -26,6 +71,12 @@ export interface SharedExtension {
   mcpAuth?: 'oauth' | 'api-key' | 'none';
   mcpCommand?: string;
   skillContent?: string;
+  connectorContent?: string;
+  connectorScripts?: ConnectorScript[];
+  source?: 'folder' | 'audit';
+  contentHash?: string;
+  extraFiles?: string[];
+  syncState: Record<string, ExtensionSyncEntry>;
   installedAccountIds: string[];
   sourceAccountId?: string;
   createdAt: number;
@@ -34,8 +85,10 @@ export interface SharedExtension {
 
 export type SharedExtensionDraft = Omit<
   SharedExtension,
-  'id' | 'createdAt' | 'updatedAt'
->;
+  'id' | 'createdAt' | 'updatedAt' | 'syncState'
+> & {
+  syncState?: Record<string, ExtensionSyncEntry>;
+};
 
 export interface Account {
   id: string;
@@ -46,6 +99,7 @@ export interface Account {
   avatarUrl?: string;
   accentHexLight?: string;
   accentHexDark?: string;
+  customAccent?: boolean;
   scheduledTasks?: ScheduledTask[];
   customName?: boolean;
   customAvatar?: boolean;
@@ -98,6 +152,8 @@ export interface AppSettings {
   autoLockMinutes: number;
   preloadAccounts: boolean;
   dynamicAccent: boolean;
+  skillSourceDir: string;
+  connectorSourceDir: string;
 }
 
 export interface SplitState {
@@ -237,14 +293,26 @@ export interface MuseDeskAPI {
   importExtensionsFromReply: (
     accountId: string
   ) => Promise<{ ok: boolean; imported: number; error?: string }>;
+  scanSkillsFromFolder: () => Promise<SkillScanResult>;
+  scanConnectorsFromFolder: () => Promise<ConnectorScanResult>;
+  syncSkillsToAllAccounts: () => Promise<SyncToAllAccountsResult>;
+  confirmExtensionInstalled: (
+    extensionId: string,
+    accountId: string,
+    confirmed?: boolean
+  ) => Promise<void>;
   syncExtensionToAccount: (
     extensionId: string,
     targetAccountId: string
   ) => Promise<{ ok: boolean; error?: string }>;
   syncAllExtensionsToAccount: (
     targetAccountId: string,
-    kind?: 'all' | 'mcp' | 'skill'
+    kind?: 'all' | 'mcp' | 'skill' | 'connector'
   ) => Promise<{ ok: boolean; count: number; error?: string }>;
+
+  pickSkillSourceDir: () => Promise<string | null>;
+  pickConnectorSourceDir: () => Promise<string | null>;
+  resetAccountsAutoAccent: () => Promise<void>;
 
   testProxy: (proxyUrl: string) => Promise<ProxyTestResult>;
 
