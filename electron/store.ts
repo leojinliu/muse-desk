@@ -66,6 +66,7 @@ const STARTER_ACCOUNT_PRESETS: Array<{
   { name: '小小咪头', hex: '#7d8c5c', color: 'sage', pinned: false },
   { name: '咪头子', hex: '#5b7fa6', color: 'sky', pinned: false },
   { name: '阿哒哒', hex: '#b56576', color: 'rose', pinned: false },
+  { name: '阿哒', hex: '#7d6ba8', color: 'plum', pinned: false },
 ];
 
 function createStarterAccounts(): Account[] {
@@ -171,6 +172,18 @@ export class ConfigStore {
         const parsedAccounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
         const seededStarter = parsedAccounts.length === 0;
         const accounts = seededStarter ? createStarterAccounts() : parsedAccounts;
+        // Append any starter presets added in later versions (e.g. 阿哒)
+        // that are missing from an existing install, matched by name.
+        let appendedPresets = false;
+        if (!seededStarter) {
+          const existingNames = new Set(accounts.map((a) => a.name));
+          for (const starter of createStarterAccounts()) {
+            if (!existingNames.has(starter.name)) {
+              accounts.push(starter);
+              appendedPresets = true;
+            }
+          }
+        }
         const settings: AppSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
         const extensions: SharedExtension[] = Array.isArray(parsed.extensions)
           ? parsed.extensions
@@ -212,7 +225,7 @@ export class ConfigStore {
           split,
           windowBounds,
         };
-        if (seededStarter) {
+        if (seededStarter || appendedPresets) {
           this.persist(loaded);
         }
         return loaded;
