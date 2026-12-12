@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Archive,
@@ -7,9 +7,11 @@ import {
   Download,
   ExternalLink,
   FolderArchive,
+  FolderOpen,
   Lock,
   MoonStar,
   RefreshCw,
+  RotateCcw,
   Upload,
   X,
 } from 'lucide-react';
@@ -53,13 +55,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [shortcutDraft, setShortcutDraft] = useState(settings.globalShortcut);
   const [proxyDraft, setProxyDraft] = useState(settings.globalProxyUrl);
   const [defaultUrlDraft, setDefaultUrlDraft] = useState(settings.defaultUrl);
+  const [skillSourceDirDraft, setSkillSourceDirDraft] = useState(
+    settings.skillSourceDir ?? ''
+  );
+  const [connectorSourceDirDraft, setConnectorSourceDirDraft] = useState(
+    settings.connectorSourceDir ?? ''
+  );
   const [pinDraft, setPinDraft] = useState('');
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyResult, setProxyResult] = useState<ProxyTestResult | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    setShortcutDraft(settings.globalShortcut);
+    setProxyDraft(settings.globalProxyUrl);
+    setDefaultUrlDraft(settings.defaultUrl);
+    setSkillSourceDirDraft(settings.skillSourceDir ?? '');
+    setConnectorSourceDirDraft(settings.connectorSourceDir ?? '');
+  }, [
+    open,
+    settings.globalShortcut,
+    settings.globalProxyUrl,
+    settings.defaultUrl,
+    settings.skillSourceDir,
+    settings.connectorSourceDir,
+  ]);
+
   if (!open) return null;
+
+  const showFeedback = (msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback(null), 2500);
+  };
+
+  const handleSaveSkillSourceDir = async (dirValue = skillSourceDirDraft) => {
+    const trimmed = dirValue.trim();
+    const res = await onUpdateSettings({ skillSourceDir: trimmed });
+    if (res.ok) {
+      showFeedback(trimmed ? '技能源文件夹路径已保存' : '已清空技能源文件夹路径');
+    } else {
+      setFeedback(res.error || '保存失败');
+    }
+  };
+
+  const handlePickSkillSourceDir = async () => {
+    const picked = await window.museDesk.pickSkillSourceDir();
+    if (!picked) return;
+    setSkillSourceDirDraft(picked);
+    await handleSaveSkillSourceDir(picked);
+  };
+
+  const handleSaveConnectorSourceDir = async (
+    dirValue = connectorSourceDirDraft
+  ) => {
+    const trimmed = dirValue.trim();
+    const res = await onUpdateSettings({ connectorSourceDir: trimmed });
+    if (res.ok) {
+      showFeedback(
+        trimmed ? '连接器源文件夹路径已保存' : '已清空连接器源文件夹路径'
+      );
+    } else {
+      setFeedback(res.error || '保存失败');
+    }
+  };
+
+  const handlePickConnectorSourceDir = async () => {
+    const picked = await window.museDesk.pickConnectorSourceDir();
+    if (!picked) return;
+    setConnectorSourceDirDraft(picked);
+    await handleSaveConnectorSourceDir(picked);
+  };
 
   const handleSaveNetworkAndShortcut = async () => {
     const res = await onUpdateSettings({
@@ -331,22 +398,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             </div>
 
-            <label className="flex items-center justify-between py-1 cursor-pointer">
-              <div>
-                <div className="text-[12.5px] text-[var(--wf-ink)]">
-                  随 Muse 头像自动适配强调色
+            <div className="flex items-center justify-between py-1 gap-3">
+              <label className="flex-1 flex items-center justify-between cursor-pointer">
+                <div>
+                  <div className="text-[12.5px] text-[var(--wf-ink)]">
+                    随 Muse 头像自动适配强调色
+                  </div>
+                  <div className="text-[11px] text-[var(--wf-tertiary)]">
+                    根据当前角色立绘主色调动态切换书签丝带与点缀色（手动默认色账号保持预设色）
+                  </div>
                 </div>
-                <div className="text-[11px] text-[var(--wf-tertiary)]">
-                  根据当前角色立绘主色调动态切换书签丝带与点缀色
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.dynamicAccent}
-                onChange={(e) => void onUpdateSettings({ dynamicAccent: e.target.checked })}
-                className="w-4 h-4 accent-[var(--wf-accent)]"
-              />
-            </label>
+                <input
+                  type="checkbox"
+                  checked={settings.dynamicAccent}
+                  onChange={(e) => void onUpdateSettings({ dynamicAccent: e.target.checked })}
+                  className="w-4 h-4 accent-[var(--wf-accent)] shrink-0 ml-3"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={async () => {
+                  await window.museDesk.resetAccountsAutoAccent();
+                  if (!settings.dynamicAccent) {
+                    await onUpdateSettings({ dynamicAccent: true });
+                  }
+                  showFeedback('已将全部账号恢复为从头像自动取色');
+                }}
+                title="清除预置账号的手动默认色，改为自动从头像提取主题色"
+                className="wf-press shrink-0 h-7.5 px-2.5 rounded-full text-[11px] font-medium bg-[var(--wf-well)] hover:bg-[var(--wf-well-hover)] text-[var(--wf-secondary)] hover:text-[var(--wf-ink)] inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3 text-[var(--wf-accent)]" />
+                改回自动取色
+              </button>
+            </div>
 
             <label className="flex items-center justify-between py-1 cursor-pointer">
               <div>
@@ -364,6 +448,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="w-4 h-4 accent-[var(--wf-accent)]"
               />
             </label>
+          </section>
+
+          {/* Skill Source Folder */}
+          <section className="space-y-2.5 pt-4 border-t border-[var(--wf-hairline)]">
+            <div>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[1.2px] text-[var(--wf-accent)]">
+                技能源文件夹
+              </h3>
+              <p className="text-[11px] text-[var(--wf-tertiary)] mt-0.5">
+                每个含 SKILL.md 的子文件夹识别为一个技能（子文件夹名 = 技能名），供共享中心扫描并增量同步
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={skillSourceDirDraft}
+                onChange={(e) => setSkillSourceDirDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveSkillSourceDir();
+                  }
+                }}
+                placeholder="输入本地技能源文件夹路径，或点击右侧选择…"
+                className="flex-1 h-9 px-3.5 rounded-xl bg-[var(--wf-well)] text-[12.5px] text-[var(--wf-ink)] outline-none select-text"
+              />
+              <button
+                type="button"
+                onClick={() => void handlePickSkillSourceDir()}
+                className="wf-press shrink-0 h-9 px-3.5 rounded-full text-[12px] font-medium bg-[var(--wf-well)] hover:bg-[var(--wf-well-hover)] text-[var(--wf-ink)] inline-flex items-center gap-1.5"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--wf-accent)]" />
+                浏览…
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveSkillSourceDir()}
+                className="wf-press shrink-0 h-9 px-4 rounded-full text-[12px] font-medium text-[var(--wf-page)] bg-[var(--wf-accent)] hover:bg-[var(--wf-accent-hover)]"
+              >
+                保存
+              </button>
+            </div>
+          </section>
+
+          {/* Connector Source Folder */}
+          <section className="space-y-2.5 pt-4 border-t border-[var(--wf-hairline)]">
+            <div>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[1.2px] text-[var(--wf-accent)]">
+                连接器源文件夹
+              </h3>
+              <p className="text-[11px] text-[var(--wf-tertiary)] mt-0.5">
+                每个含 CONNECTOR.md 的子文件夹识别为一个连接器（连同 bin/ 下文本脚本一并增量同步，不同步任何凭证）
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={connectorSourceDirDraft}
+                onChange={(e) => setConnectorSourceDirDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveConnectorSourceDir();
+                  }
+                }}
+                placeholder="输入本地连接器源文件夹路径，或点击右侧选择…"
+                className="flex-1 h-9 px-3.5 rounded-xl bg-[var(--wf-well)] text-[12.5px] text-[var(--wf-ink)] outline-none select-text"
+              />
+              <button
+                type="button"
+                onClick={() => void handlePickConnectorSourceDir()}
+                className="wf-press shrink-0 h-9 px-3.5 rounded-full text-[12px] font-medium bg-[var(--wf-well)] hover:bg-[var(--wf-well-hover)] text-[var(--wf-ink)] inline-flex items-center gap-1.5"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--wf-accent)]" />
+                浏览…
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveConnectorSourceDir()}
+                className="wf-press shrink-0 h-9 px-4 rounded-full text-[12px] font-medium text-[var(--wf-page)] bg-[var(--wf-accent)] hover:bg-[var(--wf-accent-hover)]"
+              >
+                保存
+              </button>
+            </div>
           </section>
 
           {/* Speed & Memory Optimization */}
