@@ -328,7 +328,7 @@ export const TheaterBar: React.FC<TheaterBarProps> = ({
             title={`抓取「${secondary.name}」最后一条回复直接发给「${primary.name}」`}
             className="wf-press h-6.5 px-2.5 rounded-full text-[11px] font-medium text-[var(--wf-ink)] hover:bg-[var(--wf-page)] inline-flex items-center gap-1 disabled:opacity-40"
           >
-            <ArrowLeft className="w-3 h-3 text-[#C8641E]" />
+            <ArrowLeft className="w-3 h-3 text-[#3FA9E0]" />
             传给左屏
           </button>
         </div>
